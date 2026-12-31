@@ -1,4 +1,6 @@
 import os, io, base64, math, wave, secrets, struct
+from typing import Literal
+from functools import lru_cache
 from mcp.server.fastmcp import FastMCP
 from mcp.types import AudioContent, ToolAnnotations
 from starlette.responses import PlainTextResponse
@@ -15,17 +17,25 @@ def connection_test() -> str:
     """Check connectivity only."""
     return "ok"
 
+@lru_cache(maxsize=2)
+def pulse(frequency: int) -> bytes:
+    samples = [int(12000 * math.sin(math.tau * frequency * i / 16000)
+                   * min(1, i / 100, (3999 - i) / 100)) for i in range(4000)]
+    return struct.pack("<4000h", *samples)
+
+
 @mcp.tool(annotations=safe, structured_output=False)
-def audio_capability_probe() -> AudioContent:
-    """Return one random diagnostic sound. Describe the sequence only if you hear it."""
+def audio_capability_probe(seconds: Literal[0, 10, 30, 60, 180] = 0) -> AudioContent:
+    """Return a WAV test. Default: five tones. Longer tests use one pulse per second."""
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
-        w.setparams((1,2,16000,0,"NONE","NONE"))
-        for _ in range(5):
-            f = secrets.choice([350,1100])
-            samples = [int(12000*math.sin(math.tau*f*i/16000)*min(1,i/100,(3999-i)/100)) for i in range(4000)]
-            w.writeframes(struct.pack("<4000h",*samples)+bytes(4000))
-    return AudioContent(type="audio", mimeType="audio/wav", data=base64.b64encode(buf.getvalue()).decode())
+        w.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+        gap = bytes(24000 if seconds else 4000)
+        for _ in range(seconds or 5):
+            w.writeframesraw(pulse(secrets.choice([350, 1100])) + gap)
+    return AudioContent(type="audio", mimeType="audio/wav",
+                        data=base64.b64encode(buf.getvalue()).decode())
+
 
 if __name__ == "__main__":
     mcp.run(transport="streamable-http")
